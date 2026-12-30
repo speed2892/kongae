@@ -761,6 +761,10 @@ body{font-family:'Noto Sans KR',sans-serif;background:#eee;color:var(--text);min
   <div class="list-hdr">
     <div class="list-title">📅 강연 일정</div>
     <span class="list-cnt" id="entryCount">0건</span>
+    <select id="listScope" onchange="renderList()" style="margin-left:auto;padding:5px 8px;border:1.5px solid #ccc;border-radius:6px;background:white;font-family:'Noto Sans KR',sans-serif;font-size:0.78rem;color:var(--navy);font-weight:700;">
+      <option value="all">모든 연도</option>
+      <option value="year">선택한 연도만</option>
+    </select>
   </div>
   <div class="entry-list" id="entryList"></div>
 
@@ -975,6 +979,23 @@ body{font-family:'Noto Sans KR',sans-serif;background:#eee;color:var(--text);min
     <div class="modal-body" id="installGuideBody" style="font-size:0.86rem;line-height:1.75;"></div>
     <div class="modal-foot">
       <button class="btn-save" onclick="document.getElementById('installGuide').classList.remove('open')">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 특별행 수정 창 -->
+<div class="modal-overlay" id="spEditModal">
+  <div class="modal">
+    <div class="modal-head">⭐ 특별행 수정</div>
+    <div class="modal-body">
+      <div class="fg"><label>날짜</label><input type="date" id="seDate"></div>
+      <div class="fg"><label>표시 텍스트</label><input type="text" id="seText"></div>
+      <div class="fg"><label>회중</label><input type="text" id="seCong"></div>
+      <div class="fg"><label>글자 굵기</label><select id="seBold"><option value="1">굵게</option><option value="0">보통</option></select></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-cancel" onclick="closeSpModal()">취소</button>
+      <button class="btn-save" onclick="saveSpEdit()">저장</button>
     </div>
   </div>
 </div>
@@ -1849,6 +1870,8 @@ function toggleEManualTitle(){
     btn.style.borderColor = '#d4a843';
     prev.style.display = 'none';
     inp.style.display = 'block';
+    // 지금 제목을 채워 두어 틀린 글자만 고칠 수 있게 함
+    if(!inp.value) inp.value = TALKS[parseInt(document.getElementById('eNum').value)] || '';
     inp.focus();
   } else {
     btn.textContent = '✏️ 직접 입력';
@@ -2241,11 +2264,51 @@ function cancelInlineTitle(){
 }
 
 /* ── 수정 ── */
-let editIdx=-1;
-function openEdit(i){
-  editIdx=i;const e=entries[curYear][i];
-  if(e.type!=='talk')return;
-  document.getElementById('eNum').value=e.num;
+let editRef=null; // {y, key} : 수정 중인 일정 (연도 + 원래 내용)
+// 항목 순서와 상관없이 같은 내용이면 같은 값 (다른 기기에서 목록이 바뀌어도 엉뚱한 줄을 고치지 않게)
+function entrySig(e){ return JSON.stringify(Object.keys(e).sort().map(k=>[k,e[k]])); }
+function findEditIdx(){
+  if(!editRef) return -1;
+  const i=(entries[editRef.y]||[]).findIndex(e=>entrySig(e)===editRef.key);
+  if(i<0) alert('그 사이 다른 기기에서 이 일정이 바뀌었습니다.\n창을 닫고 다시 열어 수정해 주세요.');
+  return i;
+}
+// 고친 일정을 날짜에 맞는 연도로 넣고 저장
+function commitEdit(y,i,newEntry){
+  const ny=parseInt(newEntry.date.slice(0,4));
+  if(ny===y){ entries[y][i]=newEntry; }
+  else { ensureYear(ny); if(!entries[ny]) entries[ny]=[]; entries[y].splice(i,1); entries[ny].push(newEntry); sortEntries(ny); }
+  sortEntries(y);save();buildYearTabs();renderList();renderSpecialList();renderTable();
+}
+function openSpEdit(y,i){
+  const e=entries[y][i];
+  editRef={y,key:entrySig(e)};
+  document.getElementById('seDate').value=e.date;
+  document.getElementById('seText').value=e.text||'';
+  document.getElementById('seCong').value=e.congregation||'';
+  document.getElementById('seBold').value=e.bold?'1':'0';
+  document.getElementById('spEditModal').classList.add('open');
+}
+function closeSpModal(){document.getElementById('spEditModal').classList.remove('open');editRef=null;}
+function saveSpEdit(){
+  const date=document.getElementById('seDate').value, text=document.getElementById('seText').value.trim();
+  if(!date){alert('날짜를 선택하세요');return;}
+  if(!text){alert('표시 텍스트를 입력하세요');return;}
+  const i=findEditIdx(); if(i<0) return;
+  const y=editRef.y;
+  commitEdit(y,i,{...entries[y][i],date,text,
+    congregation:document.getElementById('seCong').value.trim(),
+    bold:document.getElementById('seBold').value==='1'});
+  closeSpModal();
+}
+document.getElementById('spEditModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeSpModal();});
+function openEdit(y,i){
+  const e=entries[y][i];
+  if(e.type!=='talk'){openSpEdit(y,i);return;}
+  editRef={y,key:entrySig(e)};
+  document.getElementById('eTitleSuggest').style.display='none';
+  document.getElementById('eNumFoundBadge').style.display='none';
+  document.getElementById('eNum').value=isBlankTalk(e)?'':e.num;
   document.getElementById('eDate').value=e.date;
   document.getElementById('eCong').value=e.congregation||'';
   document.getElementById('eSpeaker').value=e.speaker||'';
@@ -2277,59 +2340,69 @@ function openEdit(i){
   onENumInput();
   document.getElementById('editModal').classList.add('open');
 }
-function closeModal(){document.getElementById('editModal').classList.remove('open');editIdx=-1;}
+function closeModal(){document.getElementById('editModal').classList.remove('open');editRef=null;}
 function saveEdit(){
-  if(editIdx<0)return;
-  const raw=document.getElementById('eNum').value;
-  const n=parseInt(raw);
-  const isSpecial=(raw!==''&&n===0);
-  if(raw===''||(!isSpecial&&!TALKS[n])){alert('올바른 골자 번호를 입력하세요\n(특별 연설은 0을 입력하세요)');return;}
-  const customTitle=eManualMode ? document.getElementById('eTitleManual').value.trim() : '';
-  if(isSpecial&&!customTitle){alert('특별 연설은 제목을 직접 입력하세요');return;}
-  const newDate = document.getElementById('eDate').value;
-  const newEntry = {
+  if(!editRef)return;
+  const val=id=>document.getElementById(id).value.trim();
+  const raw=val('eNum');
+  const n=raw===''?0:parseInt(raw);
+  let customTitle=eManualMode ? val('eTitleManual') : '';
+  // 강연 미정 칸: 번호·제목·연사 없이 사회·낭독·후대만 고칠 수 있음
+  const isBlank=n===0&&!customTitle&&!val('eSpeaker');
+  if(!isBlank){
+    if(raw===''||(n!==0&&!TALKS[n])){alert('올바른 골자 번호를 입력하세요\n(특별 연설은 0을 입력하세요)');return;}
+    if(n===0&&!customTitle){alert('특별 연설은 제목을 직접 입력하세요');return;}
+  }
+  if(n!==0&&customTitle===TALKS[n]) customTitle=''; // 원래 제목과 같으면 자동 제목으로
+  const newDate=document.getElementById('eDate').value;
+  if(!newDate){alert('날짜를 선택하세요');return;}
+  let i=findEditIdx(); if(i<0) return;
+  const y=editRef.y, old=entries[y][i];
+  const newEntry={...old,
     type:'talk', date:newDate, num:n,
-    congregation:document.getElementById('eCong').value.trim(),
-    speaker:document.getElementById('eSpeaker').value.trim(),
-    phone:document.getElementById('ePhone').value.trim(),
-    note:document.getElementById('eNote').value.trim(),
-    chair:document.getElementById('eChair').value.trim(),
-    reader:document.getElementById('eReader').value.trim(),
-    host:document.getElementById('eHost').value.trim(),
-    customTitle: customTitle
+    congregation:val('eCong'), speaker:val('eSpeaker'), phone:val('ePhone'), note:val('eNote'),
+    chair:val('eChair'), reader:val('eReader'), host:val('eHost'),
+    customTitle
   };
-  // 날짜가 바뀌었을 때 새 날짜에 이미 다른 항목이 있으면 그것을 제거
-  const oldDate = entries[curYear][editIdx] ? entries[curYear][editIdx].date : '';
-  if(newDate !== oldDate){
-    const dupIdx = entries[curYear].findIndex((e,i)=> i!==editIdx && e.type==='talk' && e.date===newDate);
-    if(dupIdx>=0){
+  // 날짜가 바뀌었을 때 새 날짜에 이미 다른 강연이 있으면 확인 후 교체
+  if(newDate!==old.date){
+    const ny=parseInt(newDate.slice(0,4));
+    const dup=(entries[ny]||[]).find(e=>e!==old&&e.type==='talk'&&e.date===newDate);
+    if(dup){
       if(!confirm(`⚠️ ${newDate} 날짜에 이미 다른 일정이 있습니다.\n기존 일정을 교체하시겠습니까?`))return;
-      entries[curYear].splice(dupIdx, 1);
-      // splice 후 editIdx 재조정
-      if(dupIdx < editIdx) editIdx--;
+      entries[ny].splice(entries[ny].indexOf(dup),1);
+      i=entries[y].indexOf(old);
     }
   }
-  entries[curYear][editIdx] = newEntry;
-  sortEntries(curYear);save();renderList();renderTable();closeModal();
+  commitEdit(y,i,newEntry);
+  closeModal();
 }
 document.getElementById('editModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal();});
 
 /* ── 삭제 ── */
-function delEntry(i){
+function delEntry(y,i){
   if(!confirm('이 일정을 삭제하시겠습니까?'))return;
-  entries[curYear].splice(i,1);save();renderList();renderSpecialList();renderTable();
+  entries[y].splice(i,1);save();renderList();renderSpecialList();renderTable();
 }
 
 /* ── 관리 목록 렌더 ── */
 function renderList(){
   const list=document.getElementById('entryList');
-  const arr=entries[curYear];
-  document.getElementById('entryCount').textContent=arr.length+'건';
-  if(!arr.length){
-    list.innerHTML=`<div class="empty-state"><div class="icon">📋</div><p>${curYear}년 일정이 없습니다.</p></div>`;
+  const all=document.getElementById('listScope').value==='all';
+  const years=all ? Object.keys(entries).map(Number).sort((a,b)=>a-b).filter(y=>(entries[y]||[]).length) : [curYear];
+  const total=years.reduce((s,y)=>s+(entries[y]||[]).length,0);
+  document.getElementById('entryCount').textContent=total+'건';
+  if(!total){
+    list.innerHTML=`<div class="empty-state"><div class="icon">📋</div><p>${all?'':curYear+'년 '}일정이 없습니다.</p></div>`;
     return;
   }
-  list.innerHTML=arr.map((e,i)=>{
+  list.innerHTML=years.map(y=>
+    (all?`<div style="font-weight:700;color:var(--navy);font-size:0.9rem;margin:8px 2px 0;">${y}년 <span style="font-size:0.75rem;color:var(--text-muted);">${entries[y].length}건</span></div>`:'')
+    +renderYearList(y)).join('');
+}
+/* 한 연도의 일정 줄들 */
+function renderYearList(y){
+  return entries[y].map((e,i)=>{
     const d=new Date(e.date+'T00:00:00');
     if(e.type==='special'){
       return`<div class="ei" style="background:#fdf8f0;border-color:#d4a843;">
@@ -2343,7 +2416,8 @@ function renderList(){
           <div class="etitle" style="font-size:0.95rem;letter-spacing:2px;">${esc(e.text)}</div>
         </div>
         <div class="eact">
-          <button class="bico" onclick="delEntry(${i})" title="삭제">🗑️</button>
+          <button class="bico edit" onclick="openSpEdit(${y},${i})" title="수정">✏️</button>
+          <button class="bico" onclick="delEntry(${y},${i})" title="삭제">🗑️</button>
         </div>
       </div>`;
     }
@@ -2351,7 +2425,7 @@ function renderList(){
     const isSpecialSermon = (e.num===0) && !isBlank;
     const title = isBlank ? '(강연 미정)' : (e.customTitle || (!isSpecialSermon && TALKS[e.num]) || (isSpecialSermon?'특별 연설':''));
     // 중복 여부 확인 (0번 제외)
-    const isDup = !isSpecialSermon && entries[curYear].filter(x=>x.type==='talk'&&x.num===e.num&&x.num!==0).length > 1;
+    const isDup = !isSpecialSermon && entries[y].filter(x=>x.type==='talk'&&x.num===e.num&&x.num!==0).length > 1;
     return`<div class="ei" ${isDup?'style="border-color:#f87171;background:#fff8f8;"':isSpecialSermon?'style="border-color:#a78bfa;background:#faf5ff;"':''}>
       <div class="edb" ${isDup?'style="background:#b91c1c;"':isSpecialSermon?'style="background:#7c3aed;"':''}>
         <div class="em">${MKO[d.getMonth()+1]}</div>
@@ -2378,8 +2452,8 @@ function renderList(){
         ${e.note?`<div class="enote">📌 ${esc(e.note)}</div>`:''}
       </div>
       <div class="eact">
-        <button class="bico edit" onclick="openEdit(${i})" title="수정">✏️</button>
-        <button class="bico" onclick="delEntry(${i})" title="삭제">🗑️</button>
+        <button class="bico edit" onclick="openEdit(${y},${i})" title="수정">✏️</button>
+        <button class="bico" onclick="delEntry(${y},${i})" title="삭제">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -2396,7 +2470,7 @@ function renderSpecialList(){
     return`<div class="special-item">
       <span class="si-date">${d.getMonth()+1}월 ${d.getDate()}일</span>
       <span class="si-text">${e.text}${e.congregation?' ('+e.congregation+')':''}</span>
-      <button class="si-del" onclick="delEntry(${globalIdx})">✕</button>
+      <button class="si-del" onclick="delEntry(${curYear},${globalIdx})">✕</button>
     </div>`;
   }).join('');
 }
